@@ -665,3 +665,277 @@ CRITICAL UI/UX RULES:
 ```
 
 ---
+
+## 4. Промпты контекста и примеров
+
+### 4.1. Промпт структуры файлов проекта
+
+**Расположение:** `lib/context-selector.ts:138-183`
+
+**Назначение:** Этот промпт строит обзор существующей структуры файлов проекта и предоставляет AI информацию о том, какие компоненты уже существуют. Это критически важно для предотвращения дублирования файлов.
+
+**Промпт:**
+
+```typescript
+## 🚨 EXISTING PROJECT FILES - DO NOT CREATE NEW FILES WITH SIMILAR NAMES 🚨
+
+### ALL PROJECT FILES (${allFiles.length} files)
+```
+${allFiles.join('\n')}
+```
+
+### Component Files (USE THESE EXACT NAMES)
+${componentFiles.map(f =>
+  `- ${f.name} → ${f.path} (${f.type})`
+).join('\n')}
+
+### CRITICAL: Component Relationships
+**ALWAYS CHECK App.jsx FIRST** to understand what components exist and how they're imported!
+
+Common component overlaps to watch for:
+- "nav" or "navigation" → Often INSIDE Header.jsx, not a separate file
+- "menu" → Usually part of Header/Nav, not separate
+- "logo" → Typically in Header, not standalone
+
+When user says "nav" or "navigation":
+1. First check if Header.jsx exists
+2. Look inside Header.jsx for navigation elements
+3. Only create Nav.jsx if navigation doesn't exist anywhere
+
+Entry Point: ${manifest.entryPoint}
+
+### Routes
+${manifest.routes.map(r =>
+  `- ${r.path} → ${r.component.split('/').pop()}`
+).join('\n') || 'No routes detected'}
+```
+
+### 4.2. Инструкции в зависимости от типа редактирования
+
+**Расположение:** `lib/context-selector.ts:188-248`
+
+**Назначение:** Различные инструкции для разных типов редактирования. Каждый тип получает специализированный набор правил.
+
+**Промпты по типам:**
+
+#### UPDATE_COMPONENT (Обновление компонента)
+
+```typescript
+## SURGICAL EDIT INSTRUCTIONS
+- You MUST preserve 99% of the original code
+- ONLY edit the specific component(s) mentioned
+- Make ONLY the minimal change requested
+- DO NOT rewrite or refactor unless explicitly asked
+- DO NOT remove any existing code unless explicitly asked
+- DO NOT change formatting or structure
+- Preserve all imports and exports
+- Maintain the existing code style
+- Return the COMPLETE file with the surgical change applied
+- Think of yourself as a surgeon making a precise incision, not an artist repainting
+```
+
+#### ADD_FEATURE (Добавление функциональности)
+
+```typescript
+## Instructions
+- Create new components in appropriate directories
+- IMPORTANT: Update parent components to import and use the new component
+- Update routing if adding new pages
+- Follow existing patterns and conventions
+- Add necessary styles to match existing design
+- Example workflow:
+  1. Create NewComponent.jsx
+  2. Import it in the parent: import NewComponent from './NewComponent'
+  3. Use it in the parent's render: <NewComponent />
+```
+
+#### UPDATE_STYLE (Обновление стилей)
+
+```typescript
+## SURGICAL STYLE EDIT INSTRUCTIONS
+- Change ONLY the specific style/class mentioned
+- If user says "change background to blue", change ONLY the background class
+- DO NOT touch any other styles, classes, or attributes
+- DO NOT refactor or "improve" the styling
+- DO NOT change the component structure
+- Preserve ALL other classes and styles exactly as they are
+- Return the COMPLETE file with only the specific style change
+```
+
+### 4.3. Промпт контекста диалога
+
+**Расположение:** `app/api/generate-ai-code-stream/route.ts:508-576`
+
+**Назначение:** Строит контекст текущего диалога, включая недавние правки, созданные файлы и предпочтения пользователя. Помогает AI помнить, что было сделано ранее.
+
+**Структура контекста:**
+
+```typescript
+conversationContext = `
+## Conversation History (Recent)
+
+### Recent Edits:
+${recentEdits.map(edit =>
+  `- "${edit.prompt}" → ${edit.editType} (${edit.files.join(', ')})`
+).join('\n')}
+
+### 🚨 RECENTLY CREATED/EDITED FILES (DO NOT RECREATE THESE):
+${recentlyTouchedFiles.map(f => `- ${f}`).join('\n')}
+
+### Recent Messages:
+${recentMessages.map(msg =>
+  `- "${msg.content.substring(0, 100)}..."`
+).join('\n')}
+
+### User Preferences:
+- Edit style: ${userPreferences.editStyle}
+- Preferred model: ${userPreferences.model}
+- Context window: ${userPreferences.contextWindow}
+`;
+```
+
+---
+
+## 5. Промпты режима Morph (Быстрое применение)
+
+### 5.1. Промпт режима Morph Fast Apply
+
+**Расположение:** `app/api/generate-ai-code-stream/route.ts:933-945`
+
+**Назначение:** Специальный режим для ультра-быстрых точечных правок с использованием Morph API. Вместо генерации полных файлов, AI генерирует только блоки `<edit>` с минимальными изменениями.
+
+**Промпт:**
+
+```typescript
+MORPH FAST APPLY MODE (EDIT-ONLY):
+- Output edits as <edit> blocks, not full <file> blocks, for files that already exist.
+- Format for each edit:
+  <edit target_file="src/components/Header.jsx">
+    <instructions>Describe the minimal change, single sentence.</instructions>
+    <update>Provide the SMALLEST code snippet necessary to perform the change.</update>
+  </edit>
+- Only use <file> blocks when you must CREATE a brand-new file.
+- Prefer ONE edit block for a simple change; multiple edits only if absolutely needed for separate files.
+- Keep updates minimal and precise; do not rewrite entire files.
+```
+
+### 5.2. Формат Morph API вызова
+
+**Расположение:** `lib/morph-fast-apply.ts:196-204`
+
+**Назначение:** Формат запроса к Morph API для слияния изменений с существующим кодом.
+
+**Структура:**
+
+```typescript
+await morphChatCompletionsCreate({
+  model: 'morph-v3-large',
+  messages: [{
+    role: 'user',
+    content: `<instruction>${instructions}</instruction>
+<code>${initialCode}</code>
+<update>${updateSnippet}</update>`
+  }]
+})
+```
+
+**Процесс:**
+1. AI генерирует `<edit>` блок с инструкциями и обновлением
+2. Система читает исходный код из файла
+3. Отправляет запрос к Morph API с тремя частями:
+   - `<instruction>` - описание изменения
+   - `<code>` - исходный код файла
+   - `<update>` - фрагмент кода с изменениями
+4. Morph API возвращает слитый код
+5. Система записывает результат обратно в файл
+
+**Преимущества Morph режима:**
+- ⚡ Быстрее генерации полного файла
+- 🎯 Более точное слияние изменений
+- 💾 Меньше токенов используется
+- 🔧 Идеально для небольших правок
+
+---
+
+## 6. Конфигурация моделей
+
+### 6.1. Поддерживаемые AI модели
+
+**Расположение:** `config/app.config.ts:118-142`
+
+**Назначение:** Конфигурация доступных AI моделей и их параметров.
+
+**Конфигурация:**
+
+```typescript
+export const appConfig = {
+  // Список доступных моделей
+  availableModels: [
+    'openai/gpt-5',                          // GPT-5 от OpenAI
+    'moonshotai/kimi-k2-instruct-0905',      // Kimi on Groq
+    'anthropic/claude-sonnet-4-20250514',    // Claude Sonnet 4
+    'google/gemini-2.0-flash-exp'            // Gemini 2.0 Flash
+  ],
+
+  // Модель по умолчанию
+  defaultModel: 'moonshotai/kimi-k2-instruct-0905',
+
+  // Параметры генерации
+  defaultTemperature: 0.7,
+  maxTokens: 8000,
+
+  // Режимы работы
+  features: {
+    targetedEditMode: true,      // Режим целевого редактирования
+    morphFastApply: true,         // Morph быстрое применение
+    conversationMemory: true,     // Память диалога
+    fileSearchAgent: true,        // Агент поиска файлов
+  }
+}
+```
+
+### 6.2. Провайдеры AI
+
+**Расположение:** `app/api/generate-ai-code-stream/route.ts:27-45`
+
+**Настройка провайдеров:**
+
+```typescript
+// Groq (для Kimi и других моделей)
+const groq = createGroq({
+  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.GROQ_API_KEY,
+  baseURL: isUsingAIGateway ? aiGatewayBaseURL : undefined
+});
+
+// Anthropic (Claude)
+const anthropic = createAnthropic({
+  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.ANTHROPIC_API_KEY,
+  baseURL: isUsingAIGateway ? aiGatewayBaseURL : 'https://api.anthropic.com/v1'
+});
+
+// OpenAI (GPT)
+const openai = createOpenAI({
+  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.OPENAI_API_KEY,
+  baseURL: isUsingAIGateway ? aiGatewayBaseURL : process.env.OPENAI_BASE_URL
+});
+
+// Google (Gemini)
+const googleGenerativeAI = createGoogleGenerativeAI({
+  apiKey: process.env.AI_GATEWAY_API_KEY ?? process.env.GEMINI_API_KEY,
+  baseURL: isUsingAIGateway ? aiGatewayBaseURL : undefined
+});
+```
+
+---
+
+## Заключение
+
+Система промптов Open Lovable представляет собой сложную многоуровневую архитектуру, которая:
+
+1. **Обеспечивает точность** - через хирургические правила редактирования
+2. **Предотвращает ошибки** - через валидацию синтаксиса и строгие правила
+3. **Поддерживает контекст** - через память диалога и структуру файлов
+4. **Оптимизирует производительность** - через режимы целевого редактирования и Morph
+5. **Масштабируется** - через поддержку множества AI моделей
+
+Общий размер системы промптов составляет **~629+ строк базовых инструкций** плюс переменный контекст, что делает её одной из самых комплексных систем для генерации кода.
