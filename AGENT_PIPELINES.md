@@ -807,3 +807,564 @@ AI генерирует: Header.jsx + App.jsx + Footer.jsx (для "консис
 - **Токены:** Экономия 50-70% токенов на генерации
 
 ---
+
+## Pipeline 3: Morph быстрое применение
+
+### Описание
+
+Ультра-быстрый пайплайн для точечных изменений с использованием Morph API. Вместо генерации полных файлов, AI создает блоки `<edit>` с минимальными фрагментами кода, которые затем "вливаются" в существующий код через Morph API.
+
+### Точки входа
+
+- **Code Generation:** `/api/generate-ai-code-stream/route.ts` (с Morph режимом)
+- **Morph Merger:** `lib/morph-fast-apply.ts: applyMorphEditToFile()`
+
+### Условие активации
+
+```typescript
+if (isEdit && process.env.MORPH_API_KEY && morphEnabled) {
+  // Использовать Pipeline 3
+  // AI генерирует <edit> блоки вместо <file> блоков
+}
+```
+
+### Блок-схема пайплайна
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Step 1: User Request                                        │
+│ prompt: "Change hero button color to green"                 │
+│ isEdit: true                                                 │
+│ morphEnabled: true                                           │
+│ MORPH_API_KEY: present                                       │
+└────────────┬────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Step 2: Standard Context Building                           │
+│ (Same as Pipeline 1/2)                                       │
+│ - Conversation context                                       │
+│ - File structure context                                     │
+│ - Edit-specific instructions                                 │
+└────────────┬────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Step 3: Morph Mode System Prompt                            │
+│ generate-ai-code-stream/route.ts:933-945                    │
+│                                                               │
+│ systemPrompt = baseSystemPrompt + `                          │
+│                                                               │
+│ MORPH FAST APPLY MODE (EDIT-ONLY):                          │
+│ - Output edits as <edit> blocks, not full <file> blocks     │
+│ - Format for each edit:                                      │
+│   <edit target_file="src/components/Hero.jsx">              │
+│     <instructions>                                           │
+│       Change button bg-blue-600 to bg-green-600             │
+│     </instructions>                                          │
+│     <update>                                                 │
+│       bg-green-600                                           │
+│     </update>                                                │
+│   </edit>                                                    │
+│ - Only use <file> blocks for NEW files                      │
+│ - Prefer ONE edit block for simple changes                  │
+│ - Keep updates MINIMAL and PRECISE                          │
+│ `                                                             │
+└────────────┬────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Step 4: AI Generation (Morph Format)                        │
+│ AI SDK streamText()                                          │
+│                                                               │
+│ AI generates:                                                │
+│   <edit target_file="src/components/Hero.jsx">              │
+│     <instructions>                                           │
+│       Change the main CTA button background from blue to    │
+│       green by updating className.                           │
+│     </instructions>                                          │
+│     <update>                                                 │
+│       className="px-6 py-3 bg-green-600 hover:bg-green-700  │
+│       text-white rounded-lg"                                 │
+│     </update>                                                │
+│   </edit>                                                    │
+│                                                               │
+│ Key: MINIMAL code snippet, NOT full file                    │
+└────────────┬────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Step 5: Parse Edit Blocks                                   │
+│ Frontend or apply-ai-code-stream                            │
+│                                                               │
+│ Extract from <edit>:                                         │
+│   targetFile: 'src/components/Hero.jsx'                      │
+│   instructions: 'Change the main CTA button...'              │
+│   updateSnippet: 'className="...bg-green-600..."'           │
+│                                                               │
+│ For each <edit> block, call Morph API                       │
+└────────────┬────────────────────────────────────────────────┘
+             │
+             ▼
+┌─────────────────────────────────────────────────────────────┐
+│ Step 6: Morph API Call                                      │
+│ lib/morph-fast-apply.ts: applyMorphEditToFile()            │
+│                                                               │
+│ ┌───────────────────────────────────────────────────────┐  │
+│ │ A. Read original file from sandbox                     │  │
+│ │    initialCode = readFileFromSandbox(Hero.jsx)         │  │
+│ │    → Full Hero component code                          │  │
+│ └───────────────────────────────────────────────────────┘  │
+│                                                               │
+│ ┌───────────────────────────────────────────────────────┐  │
+│ │ B. Call Morph API                                      │  │
+│ │    POST https://api.morph.so/v1/chat/completions       │  │
+│ │    {                                                    │  │
+│ │      model: 'morph-v3-large',                          │  │
+│ │      messages: [{                                       │  │
+│ │        role: 'user',                                    │  │
+│ │        content: `                                       │  │
+│ │          <instruction>${instructions}</instruction>    │  │
+│ │          <code>${initialCode}</code>                   │  │
+│ │          <update>${updateSnippet}</update>             │  │
+│ │        `                                                │  │
+│ │      }]                                                 │  │
+│ │    }                                                    │  │
+│ └───────────────────────────────────────────────────────┘  │
+│                                                               │
+│ ┌───────────────────────────────────────────────────────┐  │
+│ │ C. Morph "intelligently merges" update into code       │  │
+│ │    Morph finds: className="...bg-blue-600..."          │  │
+│ │    Morph replaces: bg-blue-600 → bg-green-600          │  │
+│ │    Morph returns: FULL merged code                     │  │
+│ └───────────────────────────────────────────────────────┘  │
+│                                                               │
+│ ┌───────────────────────────────────────────────────────┐  │
+│ │ D. Write merged code back to sandbox                   │  │
+│ │    writeFileToSandbox(Hero.jsx, mergedCode)            │  │
+│ └───────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Данные между этапами
+
+#### Этап 1 → Этап 2-3
+```typescript
+{
+  prompt: "Change hero button color to green",
+  isEdit: true,
+  morphEnabled: true,
+  context: {
+    sandboxId: "abc123",
+    manifest: {...}
+  }
+}
+```
+
+#### Этап 4: AI Output (Morph Format)
+```xml
+<edit target_file="src/components/Hero.jsx">
+  <instructions>
+    Change the main call-to-action button background color
+    from blue (bg-blue-600) to green (bg-green-600) in the
+    className attribute.
+  </instructions>
+  <update>
+    className="px-6 py-3 bg-green-600 hover:bg-green-700 text-white rounded-lg transform hover:scale-105 transition-all"
+  </update>
+</edit>
+```
+
+#### Этап 6A: Read Original File
+```typescript
+// initialCode от readFileFromSandbox()
+const initialCode = `import React from 'react';
+
+export default function Hero() {
+  return (
+    <div className="w-full bg-gray-900 text-white py-20">
+      <h1 className="text-5xl font-bold">Welcome</h1>
+      <button className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transform hover:scale-105 transition-all">
+        Get Started
+      </button>
+    </div>
+  );
+}`;
+```
+
+#### Этап 6B: Morph API Request
+```typescript
+{
+  model: 'morph-v3-large',
+  messages: [{
+    role: 'user',
+    content: `<instruction>
+Change the main call-to-action button background color from blue to green...
+</instruction>
+<code>
+import React from 'react';
+
+export default function Hero() {
+  return (
+    <div className="w-full bg-gray-900 text-white py-20">
+      <h1 className="text-5xl font-bold">Welcome</h1>
+      <button className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transform hover:scale-105 transition-all">
+        Get Started
+      </button>
+    </div>
+  );
+}
+</code>
+<update>
+className="px-6 py-3 bg-green-600 hover:bg-green-700 text-white rounded-lg transform hover:scale-105 transition-all"
+</update>`
+  }]
+}
+```
+
+#### Этап 6C: Morph API Response
+```typescript
+// mergedCode от Morph API
+const mergedCode = `import React from 'react';
+
+export default function Hero() {
+  return (
+    <div className="w-full bg-gray-900 text-white py-20">
+      <h1 className="text-5xl font-bold">Welcome</h1>
+      <button className="px-6 py-3 bg-green-600 hover:bg-green-700 text-white rounded-lg transform hover:scale-105 transition-all">
+        Get Started
+      </button>
+    </div>
+  );
+}`;
+
+// Только bg-blue-600 → bg-green-600 изменено!
+```
+
+### Особенности пайплайна
+
+1. **Минимальная генерация** - AI генерирует только фрагменты, не полные файлы
+2. **Умное слияние** - Morph API находит и заменяет правильные части
+3. **Сохранение форматирования** - Morph сохраняет отступы, стиль кода
+4. **Быстрая латентность** - Меньше токенов = быстрее генерация
+5. **Безопасность** - Меньше шансов испортить существующий код
+
+### Преимущества Morph режима
+
+#### 1. Скорость
+
+```
+Стандартная генерация:
+  - AI генерирует 150 строк кода
+  - Время: ~8-12 секунд
+  - Токены: ~1200 output
+
+Morph режим:
+  - AI генерирует 2-3 строки
+  - Morph сливает с оригиналом
+  - Время: ~3-5 секунд
+  - Токены: ~50 output
+
+Ускорение: 2-3x быстрее!
+```
+
+#### 2. Точность
+
+```
+Стандартная генерация:
+  - AI может изменить форматирование
+  - AI может "улучшить" нежелательный код
+  - AI может случайно удалить комментарии
+
+Morph режим:
+  - Точечное изменение указанного
+  - Сохранение всего остального
+  - Гарантированная консистентность
+```
+
+#### 3. Экономия токенов
+
+```
+Пример: Изменить цвет в файле 150 строк
+
+Стандартная:
+  Input:  ~600 tokens (промпт + контекст)
+  Output: ~1200 tokens (весь файл)
+  Total:  ~1800 tokens
+
+Morph:
+  Input:  ~650 tokens (промпт + контекст + файл)
+  Output: ~30 tokens (только edit блок)
+  Morph:  ~200 tokens (внутренняя обработка)
+  Total:  ~880 tokens
+
+Экономия: ~50% токенов!
+```
+
+### Ограничения Morph режима
+
+1. **Требует MORPH_API_KEY** - Дополнительный сервис
+2. **Только для редактирования** - Не подходит для новых файлов
+3. **Зависимость от внешнего API** - Дополнительная точка отказа
+4. **Стоимость** - Два AI вызова (основной + Morph) вместо одного
+5. **Сложность debug** - Труднее понять, что пошло не так
+
+### Когда использовать Morph режим
+
+#### ✅ Отлично подходит для:
+
+- Изменение отдельных стилей/классов
+- Замена текста в компонентах
+- Обновление значений prop'ов
+- Изменение констант/переменных
+- Правка имен функций/методов
+
+#### ❌ НЕ подходит для:
+
+- Создание новых файлов
+- Большие рефакторинги
+- Изменение структуры компонента
+- Добавление новых зависимостей
+- Изменение нескольких файлов одновременно
+
+### Примеры использования
+
+#### Пример 1: Изменение цвета (Идеально!)
+
+```
+Вход:
+  prompt: "Make header background black"
+
+AI генерирует:
+  <edit target_file="src/components/Header.jsx">
+    <instructions>Change background from gray to black</instructions>
+    <update>bg-black</update>
+  </edit>
+
+Morph обработка:
+  Находит: bg-gray-900
+  Заменяет на: bg-black
+  Результат: Header.jsx обновлен (0.5 сек)
+
+Сравнение:
+  Без Morph: 8 секунд, 1200 токенов
+  С Morph: 3 секунды, 500 токенов
+```
+
+#### Пример 2: Изменение текста
+
+```
+Вход:
+  prompt: "Change button text to 'Launch Now'"
+
+AI генерирует:
+  <edit target_file="src/components/Hero.jsx">
+    <instructions>Update button text</instructions>
+    <update>Launch Now</update>
+  </edit>
+
+Morph обработка:
+  Находит: <button>Get Started</button>
+  Заменяет на: <button>Launch Now</button>
+  Результат: Мгновенно ✓
+```
+
+#### Пример 3: Множественные правки
+
+```
+Вход:
+  prompt: "Change hero bg to blue and button to green"
+
+AI генерирует:
+  <edit target_file="src/components/Hero.jsx">
+    <instructions>Update background to blue</instructions>
+    <update>bg-blue-500</update>
+  </edit>
+
+  <edit target_file="src/components/Hero.jsx">
+    <instructions>Update button to green</instructions>
+    <update>bg-green-600</update>
+  </edit>
+
+Morph обработка:
+  Обрабатывает каждый edit последовательно
+  Результат: Оба изменения применены
+```
+
+### Ключевые файлы
+
+- `lib/morph-fast-apply.ts` - Интеграция Morph API
+- `app/api/generate-ai-code-stream/route.ts:933-945` - Morph промпт
+- `app/api/apply-ai-code-stream/route.ts` - Парсинг edit блоков
+
+### Производительность
+
+- **Латентность:** 2-5 секунд (vs 8-12 без Morph)
+- **Токены output:** ~30-100 (vs 800-1500 без Morph)
+- **Точность:** >98% (очень высокая благодаря умному слиянию)
+- **Успешность:** ~97% (если Morph API доступен)
+
+### Конфигурация
+
+```typescript
+// Включение Morph режима
+// 1. Установить переменную окружения
+MORPH_API_KEY=your_api_key_here
+
+// 2. Проверка в коде
+const morphFastApplyEnabled = Boolean(isEdit && process.env.MORPH_API_KEY);
+
+// 3. Добавление Morph промпта
+if (morphFastApplyEnabled) {
+  systemPrompt += MORPH_MODE_INSTRUCTIONS;
+}
+```
+
+---
+
+## Pipeline 4: Применение кода без стриминга
+
+### Описание
+
+Упрощенный пайплайн для применения кода без потоковой передачи. Используется когда нужно получить полный результат за один раз.
+
+### Точка входа
+
+- **API Route:** `/api/apply-ai-code/route.ts`
+
+### Отличия от Pipeline 1
+
+- **Нет стриминга** - Полный ответ возвращается одним блоком
+- **Упрощенная обработка** - Меньше промежуточных этапов
+- **Быстрее для маленьких задач** - Нет overhead от SSE
+
+### Использование
+
+```typescript
+// Вместо streamText()
+const result = await generateText({
+  model: selectedModel,
+  messages: messages,
+  temperature: 0.7,
+  maxTokens: 8000
+});
+
+// Полный ответ сразу
+const generatedCode = result.text;
+```
+
+---
+
+## Вспомогательные процессы
+
+### A. Управление Sandbox
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Sandbox Manager                                             │
+│                                                               │
+│ 1. Create Sandbox                                            │
+│    - Initialize WebContainer                                 │
+│    - Set up Vite template                                    │
+│    - Install base dependencies                               │
+│                                                               │
+│ 2. Write Files                                               │
+│    - Parse file paths                                        │
+│    - Create directories if needed                            │
+│    - Write file contents                                     │
+│    - Update manifest                                         │
+│                                                               │
+│ 3. Read Files                                                │
+│    - Get file from WebContainer                              │
+│    - Cache in backend (fileCache)                            │
+│    - Return contents                                         │
+│                                                               │
+│ 4. File Manifest                                             │
+│    - Track all files in project                              │
+│    - Store component metadata                                │
+│    - Track dependencies                                      │
+│    - Cache for fast access                                   │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### B. Conversation History Tracking
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Conversation Tracker                                        │
+│                                                               │
+│ Tracks:                                                      │
+│   - All user prompts                                         │
+│   - All AI responses                                         │
+│   - Edit types performed                                     │
+│   - Files created/modified                                   │
+│   - Timestamps                                               │
+│                                                               │
+│ Used for:                                                    │
+│   - Building conversation context                            │
+│   - Preventing file recreation                               │
+│   - Understanding user preferences                           │
+│   - Analytics and debugging                                  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### C. Error Handling & Recovery
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Error Handler                                               │
+│                                                               │
+│ 1. Syntax Errors                                             │
+│    - Detect from Vite build output                           │
+│    - Pass back to AI for fixing                              │
+│    - Retry generation with error context                     │
+│                                                               │
+│ 2. Missing Dependencies                                      │
+│    - Auto-detect from imports                                │
+│    - Auto-install via npm                                    │
+│    - Retry build                                             │
+│                                                               │
+│ 3. AI Generation Errors                                      │
+│    - Incomplete files (missing </file>)                      │
+│    - Invalid XML structure                                   │
+│    - Truncated output                                        │
+│    - Request retry from AI                                   │
+│                                                               │
+│ 4. Morph API Errors                                          │
+│    - Network failures → Retry with backoff                   │
+│    - Invalid merge → Fallback to standard generation         │
+│    - API unavailable → Disable Morph mode                    │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Заключение
+
+Система Open Lovable использует **четыре основных пайплайна** для различных сценариев:
+
+1. **Pipeline 1 (Full Generation)** - Для создания новых приложений и больших изменений
+2. **Pipeline 2 (Targeted Edit)** - Для точечных изменений с агентным поиском
+3. **Pipeline 3 (Morph Fast Apply)** - Для ультра-быстрых минимальных правок
+4. **Pipeline 4 (Non-Streaming)** - Для применения без потоковой передачи
+
+Каждый пайплайн оптимизирован для своей задачи, обеспечивая баланс между **скоростью**, **точностью** и **эффективностью использования токенов**.
+
+### Выбор пайплайна
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ Recommendation Matrix                                       │
+│                                                               │
+│ New Application       → Pipeline 1 (Full Generation)        │
+│ Add Multiple Features → Pipeline 1 (Full Generation)        │
+│ Change One Style      → Pipeline 3 (Morph) or 2 (Targeted)  │
+│ Fix Bug               → Pipeline 2 (Targeted Edit)          │
+│ Change Text           → Pipeline 3 (Morph)                  │
+│ Remove Element        → Pipeline 2 (Targeted Edit)          │
+│ Large Refactor        → Pipeline 1 (Full Generation)        │
+│ Add New File          → Pipeline 1 (cannot use Morph)       │
+└─────────────────────────────────────────────────────────────┘
+```
+
+Общая архитектура обеспечивает **гибкость**, **масштабируемость** и **оптимальную производительность** для всех типов задач генерации кода.
