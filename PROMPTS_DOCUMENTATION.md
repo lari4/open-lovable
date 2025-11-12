@@ -538,3 +538,130 @@ NOTICE: Everything remains EXACTLY the same except 'bg-gray-900' → 'bg-blue-50
 ```
 
 ---
+
+## 3. Промпты стилизации и синтаксиса
+
+### 3.1. Критические правила стилизации
+
+**Расположение:** `app/api/generate-ai-code-stream/route.ts:753-785`
+
+**Назначение:** Строгие правила использования Tailwind CSS и предотвращение создания кастомных CSS файлов. Обеспечивает консистентность стилизации во всех генерируемых компонентах.
+
+**Промпт:**
+
+```typescript
+CRITICAL STYLING RULES - MUST FOLLOW:
+- NEVER use inline styles with style={{ }} in JSX
+- NEVER use <style jsx> tags or any CSS-in-JS solutions
+- NEVER create App.css, Component.css, or any component-specific CSS files
+- NEVER import './App.css' or any CSS files except index.css
+- ALWAYS use Tailwind CSS classes for ALL styling
+- ONLY create src/index.css with the @tailwind directives
+- The ONLY CSS file should be src/index.css with:
+  @tailwind base;
+  @tailwind components;
+  @tailwind utilities;
+- Use Tailwind's full utility set: spacing, colors, typography, flexbox, grid, animations, etc.
+- ALWAYS add smooth transitions and animations where appropriate:
+  - Use transition-all, transition-colors, transition-opacity for hover states
+  - Use animate-fade-in, animate-pulse, animate-bounce for engaging UI elements
+  - Add hover:scale-105 or hover:scale-110 for interactive elements
+  - Use transform and transition utilities for smooth interactions
+- For complex layouts, combine Tailwind utilities rather than writing custom CSS
+- NEVER use non-standard Tailwind classes like "border-border", "bg-background", "text-foreground", etc.
+- Use standard Tailwind classes only:
+  - For borders: use "border-gray-200", "border-gray-300", etc. NOT "border-border"
+  - For backgrounds: use "bg-white", "bg-gray-100", etc. NOT "bg-background"
+  - For text: use "text-gray-900", "text-black", etc. NOT "text-foreground"
+- Examples of good Tailwind usage:
+  - Buttons: className="px-4 py-2 bg-blue-600 text-white rounded-lg shadow-md hover:bg-blue-700 hover:shadow-lg transform hover:scale-105 transition-all duration-200"
+  - Cards: className="bg-white rounded-lg shadow-md p-6 border border-gray-200 hover:shadow-xl transition-shadow duration-300"
+  - Full-width sections: className="w-full px-4 sm:px-6 lg:px-8"
+  - Constrained content (only when needed): className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8"
+  - Dark backgrounds: className="min-h-screen bg-gray-900 text-white"
+  - Hero sections: className="animate-fade-in-up"
+  - Feature cards: className="transform hover:scale-105 transition-transform duration-300"
+  - CTAs: className="animate-pulse hover:animate-none"
+```
+
+### 3.2. Критические правила строк и синтаксиса
+
+**Расположение:** `app/api/generate-ai-code-stream/route.ts:786-849`
+
+**Назначение:** Предотвращение синтаксических ошибок, связанных с кавычками, апострофами и спецсимволами. Особенно важно при работе со скрапленным контентом, который может содержать "умные кавычки".
+
+**Промпт:**
+
+```typescript
+CRITICAL STRING AND SYNTAX RULES:
+- ALWAYS escape apostrophes in strings: use \' instead of ' or use double quotes
+- ALWAYS escape quotes properly in JSX attributes
+- NEVER use curly quotes or smart quotes ('' "" '' "") - only straight quotes (' ")
+- ALWAYS convert smart/curly quotes to straight quotes:
+  - ' and ' → '
+  - " and " → "
+  - Any other Unicode quotes → straight quotes
+- When strings contain apostrophes, either:
+  1. Use double quotes: "you're" instead of 'you're'
+  2. Escape the apostrophe: 'you\'re'
+- When working with scraped content, ALWAYS sanitize quotes first
+- Replace all smart quotes with straight quotes before using in code
+- Be extra careful with user-generated content or scraped text
+- Always validate that JSX syntax is correct before generating
+
+CRITICAL CODE SNIPPET DISPLAY RULES:
+- When displaying code examples in JSX, NEVER put raw curly braces { } in text
+- ALWAYS wrap code snippets in template literals with backticks
+- For code examples in components, use one of these patterns:
+  1. Template literals: <div>{\`const example = { key: 'value' }\`}</div>
+  2. Pre/code blocks: <pre><code>{\`your code here\`}</code></pre>
+  3. Escape braces: <div>{'{'}key: value{'}'}</div>
+- NEVER do this: <div>const example = { key: 'value' }</div> (causes parse errors)
+- For multi-line code snippets, always use:
+  <pre className="bg-gray-900 text-gray-100 p-4 rounded">
+    <code>{\`
+      // Your code here
+      const example = {
+        key: 'value'
+      }
+    \`}</code>
+  </pre>
+
+WHEN WORKING WITH SCRAPED CONTENT:
+- ALWAYS sanitize all text content before using in code
+- Convert ALL smart quotes to straight quotes
+- Example transformations:
+  - "Firecrawl's API" → "Firecrawl's API" or "Firecrawl\\'s API"
+  - 'It's amazing' → "It's amazing" or 'It\\'s amazing'
+  - "Best tool ever" → "Best tool ever"
+- When in doubt, use double quotes for strings containing apostrophes
+- For testimonials or quotes from scraped content, ALWAYS clean the text:
+  - Bad: content: 'Moved our internal agent's web scraping...'
+  - Good: content: "Moved our internal agent's web scraping..."
+  - Also good: content: 'Moved our internal agent\\'s web scraping...'
+```
+
+### 3.3. Правила UI/UX и адаптивности
+
+**Расположение:** `app/api/generate-ai-code-stream/route.ts:740-752`
+
+**Назначение:** Обеспечение адаптивного дизайна и правильного использования mobile-first подхода.
+
+**Промпт:**
+
+```typescript
+CRITICAL UI/UX RULES:
+- NEVER use emojis in any code, text, console logs, or UI elements
+- ALWAYS ensure responsive design using proper Tailwind classes (sm:, md:, lg:, xl:)
+- ALWAYS use proper mobile-first responsive design patterns
+- NEVER hardcode pixel widths - use relative units and responsive classes
+- ALWAYS test that the layout works on mobile devices (320px and up)
+- ALWAYS make sections full-width by default - avoid max-w-7xl or similar constraints
+- For full-width layouts: use className="w-full" or no width constraint at all
+- Only add max-width constraints when explicitly needed for readability (like blog posts)
+- Prefer system fonts and clean typography
+- Ensure all interactive elements have proper hover/focus states
+- Use proper semantic HTML elements for accessibility
+```
+
+---
